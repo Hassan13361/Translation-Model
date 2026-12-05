@@ -3,6 +3,7 @@ import torch.nn as nn
 import math
 import torch.nn.functional as F
 
+#Creates a Embedding table of the whole vocabulary
 class InputEmbedding(nn.Module):
 
     def __init__(self, d_model:int, vocab_size:int):
@@ -14,6 +15,7 @@ class InputEmbedding(nn.Module):
     def forward(self,x):
         return self.embedding(x)*math.sqrt(self.d_model)
 
+#Creates a positional Embedding Table for context length(Seq_len)
 class PositionalEmbedding(nn.Module):
 
     def __init__(self, d_model:int,seq_len:int,dropout:float):
@@ -39,6 +41,7 @@ class PositionalEmbedding(nn.Module):
         x=x+(self.pe[:,:x.shape[1],:]).requires_grad_(False)
         return self.dropout(x)
 
+# Applies Normalization across each vector separately
 class LayerNormalization(nn.Module):
 
     def __init__(self, ep:float=10**-6):
@@ -53,6 +56,7 @@ class LayerNormalization(nn.Module):
         beta=(x-mean)/(std*self.ep)
         return self.alpha*beta+self.bias
 
+#This layer takes input expands it to 4 times then projects it back
 class FeedForwardNetwork(nn.Module):
     def __init__(self, d_model:int,dropout:float,):
         super().__init__()
@@ -79,8 +83,8 @@ class MultiHeadAttention(nn.Module):
 
         self.w_o=nn.Linear(h*self.d_k,d_model)
 
-
-    def attention(self,query,key,value,mask,dropout:nn.Dropout):
+    @staticmethod
+    def attention(query,key,value,mask,dropout:nn.Dropout):
         d_k=query.shape[-1]
         attention_scores=(query@key.transpose(-1,-2))*d_k**-0.5 #-->(B,H,seq_len,seq_len)
         if mask is not None:
@@ -103,13 +107,15 @@ class MultiHeadAttention(nn.Module):
         key=key.view(key.shape[0],key.shape[1],self.h,self.d_k).transpose(1,2)
         value=value.view(value.shape[0],value.shape[1],self.h,self.d_k).Transpose(1,2)
 
-        x,self.attention.scores=self.attention(query,key,value,mask,self.dropout)
+        x,self.attention_scores=MultiHeadAttention.attention(query,key,value,mask,self.dropout)
 
         x=x.tranpose(1,2) # We want shape(B,Sq_len,h,d_k) back for concatenation
 
         x=x.view(x.shape[0],x.shape[1],self.h*self.d_k)
 
         return self.w_o(x)
+
+#It takes input and sublayer and applies layernorm,sublayer on the input then adds the input back    
 class ResidualConnections(nn.Module):
     def __init__(self, dropout:float)->None:
         super().__init__()
@@ -118,3 +124,28 @@ class ResidualConnections(nn.Module):
 
     def forward(self,x,sublayer):
         return x+self.dropout(sublayer(self.norm(x)))
+
+#This class Consists of 2 Residual Connection of MHA and FFrwd following the encoder Block
+class EncoderBlock(nn.Module):
+    def __init__(self, selfattentionblock:MultiHeadAttention,FeedForwardNet:FeedForwardNetwork,dropout:float):
+        super().__init__()
+        self.selfattentionblock=selfattentionblock
+        self.FeedforwardBlock=FeedForwardNet
+        self.residualconnections=nn.ModuleList([ResidualConnections(dropout) for _ in range(2)])
+
+    def forward(self,x,src_mask):
+        x=self.residualconnections[0](x,lambda x:self.selfattentionblock(x,x,x,src_mask))
+        return self.residualconnections[1](x,self.FeedforwardBlock)
+
+# This layer Performs Encoder operations on an input Nx times
+class Encoder(nn.Module):
+    def __init__(self, layers:nn.ModuleList):
+        super().__init__()
+        self.layers=layers
+        self.norm=LayerNormalization()
+
+    def forward(self,x,mask):
+        for layer in self.layers:
+            x=layer(x)
+        return self.norm(x)
+        
