@@ -6,7 +6,7 @@ import torch.nn.functional as F
 #Creates a Embedding table of the whole vocabulary
 class InputEmbedding(nn.Module):
 
-    def __init__(self, d_model:int, vocab_size:int):
+    def __init__(self,vocab_size:int,d_model:int):
         super().__init__()
         self.d_model=d_model
         self.vocab_size=vocab_size
@@ -125,7 +125,7 @@ class ResidualConnections(nn.Module):
     def forward(self,x,sublayer):
         return x+self.dropout(sublayer(self.norm(x)))
 
-#This class Consists of 2 Residual Connection of MHA and FFrwd following the encoder Block
+#This class Consists of 2 Residual Connection of Self Attention and FFrwd following the encoder Block
 class EncoderBlock(nn.Module):
     def __init__(self, selfattentionblock:MultiHeadAttention,FeedForwardNet:FeedForwardNetwork,dropout:float):
         super().__init__()
@@ -144,8 +144,112 @@ class Encoder(nn.Module):
         self.layers=layers
         self.norm=LayerNormalization()
 
-    def forward(self,x,mask):
+    def forward(self,x,mask): #mask:src_mask source refers to encoder which process source lang
         for layer in self.layers:
-            x=layer(x)
+            x=layer(x,mask)
         return self.norm(x)
-        
+
+#This class Consists of 3 Residual Connection of Self Attention, Cross Attention and FFrwd following the Decoder Block
+class DecoderBlock(nn.Module):
+    def __init__(self, maskedselfattentionblock:MultiHeadAttention,selfattentionblock:MultiHeadAttention,FeedForwardNet:FeedForwardNetwork,dropout:float):
+        super().__init__()
+        self.selfattentionblock=maskedselfattentionblock
+        self.crossattentionblock=selfattentionblock
+        self.FeedForwardNet=FeedForwardNet
+        self.ResidualConnection=nn.ModuleList(ResidualConnections(dropout) for _ in range(3))
+
+    # tgt_mask tgt:targer refers to decoder which process target lang
+    def forward(self,x,encoder_output,src_mask,tgt_mask):
+        x=self.ResidualConnection[0](x,lambda x: self.selfattentionblock(x,x,x,tgt_mask))
+        x=self.ResidualConnection[1](x,lambda x: self.crossattentionblock(x,encoder_output,encoder_output,src_mask)) 
+        x=self.ResidualConnection[2](x,self.FeedForwardNet)
+        return x  
+
+# This layer Performs Decoder operations on an input Nx times
+class Decoder(nn.Module):
+    def __init__(self, layers:nn.ModuleList):
+        super().__init__()
+        self.layers=layers
+        self.norm=LayerNormalization()
+
+    def forward(self,x,encoder_output,src_mask,tgt_mask):
+        for layer in self.layers:
+            x=layer(x,encoder_output,src_mask,tgt_mask)
+        return self.norm(x)
+
+#Projects the Final Output of Decoder from (B,Seq_len,d_model)---->(B,Seq_len,vocab_size)
+#Also applies the log sofmax
+class ProjectionLayer(nn.Module):
+    def __init__(self, d_model:int,vocab_size:int):
+        super().__init__()
+        self.d_model=d_model
+        self.vocab_size=vocab_size
+        self.proj=nn.Linear(d_model,vocab_size)
+
+    def forward(self,x):
+        return torch.log_softmax(self.proj(x),dim=-1)
+
+class Transformer(nn.Module):
+    def __init__(self, src_embed:InputEmbedding, tgt_embed:InputEmbedding, src_pos:PositionalEmbedding, tgt_pos:PositionalEmbedding, encoder:Encoder, decoder:Decoder,projection_layer:ProjectionLayer):
+        super().__init__()
+        self.src_embed=src_embed
+        self.tgt_embed=tgt_embed
+        self.src_pos=src_pos
+        self.tgt_pos=tgt_pos
+        self.encoder=encoder
+        self.decoder=decoder
+        self.projection_layer=projection_layer
+
+    def encode(self,src,src_mask):
+        src=self.src_embed(src)
+        src=self.src_pos(src)
+        return self.encoder(src,src_mask)
+
+    def decode(self,tgt,src_mask,tgt_mask,encoder_output):
+        tgt=self.tgt_embed(tgt)
+        tgt=self.tgt_pos(tgt)
+        return self.decoder(tgt,encoder_output,src_mask,tgt_mask)
+
+    def project(self,x):
+        return self.projection_layer(x)
+
+# Function Given a set of hyperparameters builds a transformer for us
+# src & tgt vocab_size used for embedding
+# src & tgt seq_len used for pos embed. Same here but can be diff
+# N is Nx of Encoder and Decoder
+# h is num_of_heads
+# d_model is n_emb
+def build_transformer(src_vocab_size:int ,tgt_vocab_size:int, src_seq_len:int, tgt_seq_len:int, d_model:int=512,N:int=6,h:int=8,dropout:float=0.1):
+    src_embedding=InputEmbedding(src_vocab_size,d_model)
+    tgt_embedding=InputEmbedding(tgt_vocab_size,d_model)
+
+    src_pos=PositionalEmbedding(d_model,src_seq_len)
+    tgt_pos=PositionalEmbedding(d_model,tgt_seq_len)
+
+    encoder_blocks=[]
+    for _ in range(N):
+        selfattention=MultiHeadAttention(d_model,h,dropout)
+        FeedForwardNet=FeedForwardNetwork(d_model,dropout)
+        encoder=EncoderBlock(selfattention,FeedForwardNet,dropout)
+        encoder_blocks.append(encoder)
+
+    Decoder_blocks=[]
+    for _ in range(N):
+        maskedselfattention=MultiHeadAttention(d_model,h,dropout)
+        crossattention=MultiHeadAttention(d_model,h,dropout)
+        FeedForwardNet=FeedForwardNetwork(d_model,dropout)
+        decoder=DecoderBlock(maskedselfattention,crossattention,FeedForwardNet,dropout)
+        Decoder_blocks.append(decoder)
+
+    encoder=Encoder(nn.ModuleList(encoder_blocks))
+    decoder=Decoder(nn.ModuleList(Decoder_blocks))
+    
+    Projection_layer=ProjectionLayer(d_model,tgt_vocab_size)
+
+    Transformer_=Transformer(src_embedding,tgt_embedding,src_pos,tgt_pos,encoder,decoder,Projection_layer)
+
+    for p in Transformer_.parameters():
+        if p.dim()>1:
+            nn.init.xavier_uniform_(p)
+
+    return Transformer_
