@@ -219,7 +219,7 @@ class Transformer(nn.Module):
 # N is Nx of Encoder and Decoder
 # h is num_of_heads
 # d_model is n_emb
-def build_transformer(src_vocab_size:int ,tgt_vocab_size:int, src_seq_len:int, tgt_seq_len:int, d_model:int=512,N:int=6,h:int=8,dropout:float=0.1):
+def build_transformer(src_vocab_size:int ,tgt_vocab_size:int, src_seq_len:int, tgt_seq_len:int, d_model:int=216,N:int=3,h:int=4,dropout:float=0.1): # Using less embeddings, heads and layers due to on CPU.
     src_embedding=InputEmbedding(src_vocab_size,d_model)
     tgt_embedding=InputEmbedding(tgt_vocab_size,d_model)
 
