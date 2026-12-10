@@ -30,8 +30,8 @@ class PositionalEmbedding(nn.Module):
         pos=torch.arange(0,seq_len,dtype=torch.float).unsqueeze(1)
         div_term=torch.exp(torch.arange(0,d_model,2).float()*(-math.log(10000.0)/d_model))
         # Apply the sin and cos
-        pos[:,0::2]=torch.sin(pos*div_term)
-        pos[:,1::2]=torch.cos(pos*div_term)
+        pe[:,0::2]=torch.sin(pos*div_term)
+        pe[:,1::2]=torch.cos(pos*div_term)
 
         pe=pe.unsqueeze(0)
 
@@ -76,7 +76,7 @@ class MultiHeadAttention(nn.Module):
         self.dropout=nn.Dropout(dropout)
         assert d_model%h==0,"D_model is not divisble by h"
 
-        self.d_k=d_model%h #head_size
+        self.d_k=d_model//h #head_size
         self.w_q=nn.Linear(d_model,d_model) 
         self.w_k=nn.Linear(d_model,d_model)
         self.w_v=nn.Linear(d_model,d_model)
@@ -103,15 +103,15 @@ class MultiHeadAttention(nn.Module):
         value=self.w_v(v)
 
         # (B,Sq_len,d_model)--view-->(B,Sq_len,h,d_k)--T-->(B,h,Sq_len,d_k)
-        query=query.view(query.shape[0],query.shape[1],self.h,self.d_k).Transpose(1,2)
+        query=query.view(query.shape[0],query.shape[1],self.h,self.d_k).transpose(1,2)
         key=key.view(key.shape[0],key.shape[1],self.h,self.d_k).transpose(1,2)
-        value=value.view(value.shape[0],value.shape[1],self.h,self.d_k).Transpose(1,2)
+        value=value.view(value.shape[0],value.shape[1],self.h,self.d_k).transpose(1,2)
 
         x,self.attention_scores=MultiHeadAttention.attention(query,key,value,mask,self.dropout)
 
-        x=x.tranpose(1,2) # We want shape(B,Sq_len,h,d_k) back for concatenation
+        x=x.transpose(1,2) # We want shape(B,Sq_len,h,d_k) back for concatenation
 
-        x=x.view(x.shape[0],x.shape[1],self.h*self.d_k)
+        x=x.reshape(x.shape[0],x.shape[1],self.h*self.d_k)
 
         return self.w_o(x)
 
@@ -223,8 +223,8 @@ def build_transformer(src_vocab_size:int ,tgt_vocab_size:int, src_seq_len:int, t
     src_embedding=InputEmbedding(src_vocab_size,d_model)
     tgt_embedding=InputEmbedding(tgt_vocab_size,d_model)
 
-    src_pos=PositionalEmbedding(d_model,src_seq_len)
-    tgt_pos=PositionalEmbedding(d_model,tgt_seq_len)
+    src_pos=PositionalEmbedding(d_model,src_seq_len,dropout)
+    tgt_pos=PositionalEmbedding(d_model,tgt_seq_len,dropout)
 
     encoder_blocks=[]
     for _ in range(N):

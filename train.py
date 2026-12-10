@@ -28,14 +28,15 @@ def get_or_build_tokenizer(config,ds,lang):
     if not Path.exists(tokenizer_path):
         tokenizer=Tokenizer(WordLevel(unk_token="[UNK]")) #UNK:Unknown. Tokenizer will use it if it does not find a word in its vocab
         tokenizer.pre_tokenizer=Whitespace() #Telling the tokenizer to split by whitespace
-        trainer=WordLevelTrainer(special_tokens=["[UNK]","[PAD]",["SOS"],["EOS"]],min_frequency=2)
+        trainer=WordLevelTrainer(special_tokens=["[UNK]","[PAD]","[SOS]","[EOS]"],min_frequency=2)
         tokenizer.train_from_iterator(get_all_sentences(ds,lang),trainer=trainer)
         tokenizer.save(str(tokenizer_path))
     else:
         tokenizer=Tokenizer.from_file(str(tokenizer_path))
+    return tokenizer
 
 def get_ds(config):
-    ds_raw=load_dataset('opus_books',f'{config['lang_src']}-{config['lang_tgt']}',split='train')
+    ds_raw = load_dataset('Helsinki-NLP/opus_books',f"{config['lang_src']}-{config['lang_tgt']}",split='train')
 
     #Build Tokenizer
     tokenizer_src=get_or_build_tokenizer(config,ds_raw,config['lang_src'])
@@ -105,13 +106,13 @@ def train_model(config):
             decoder_mask=batch['decoder_mask'].to(device)  #(B,1,seq_len,seq_len)
 
             encoder_output=model.encode(encoder_input,encoder_mask)
-            decoder_output=model.decode(decoder_input,encoder_input,decoder_mask,encoder_output)
+            decoder_output=model.decode(decoder_input,encoder_mask,decoder_mask,encoder_output)
             proj_output=model.project(decoder_output)
 
-            label=batch['batch'].to(device)
+            label=batch['label'].to(device)
 
             loss=loss_fn(proj_output.view(-1,tokenizer_tgt.get_vocab_size()),label.view(-1))
-            batch_iterator.set_postfix(f"loss":f"loss.item():6.3f")
+            batch_iterator.set_postfix({f"loss":f"loss.item():6.3f"})
 
             writer.add_scalar('train_loss',loss.item(),global_step)
             writer.flush()
